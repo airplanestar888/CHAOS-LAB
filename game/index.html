@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ff7a1a'/%3E%3Ctext x='16' y='23' font-size='18' font-weight='bold' text-anchor='middle' fill='%2316100a' font-family='system-ui'%3EC%3C/text%3E%3C/svg%3E">
+<title>CHAOS LAB — Physics Playground</title>
+<style>
+  :root { --panel: rgba(18,20,24,.92); --line: #2c313a; --txt: #e8eaed; --dim: #9aa3ad; --acc: #ff7a1a; --acc2: #ffb347; --ok: #39d98a; --bad: #ff5252; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; color: var(--txt); font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(6px); }
+  .panel h2 { margin: 0 0 8px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+  /* top bar */
+  #topbar { top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 8px 14px; z-index: 5; }
+  #topbar .logo { font-weight: 800; font-size: 16px; letter-spacing: .06em; white-space: nowrap; }
+  #topbar .logo b { color: var(--acc); }
+  #topbar .logo span { display: block; font-size: 10px; font-weight: 500; color: var(--dim); letter-spacing: .22em; }
+  .stat { text-align: center; min-width: 64px; }
+  .stat .v { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 9px; letter-spacing: .12em; color: var(--dim); text-transform: uppercase; }
+  #physState { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; background: #123524; color: var(--ok); white-space: nowrap; }
+  #physState.paused { background: #3a2a12; color: var(--acc2); }
+  /* left spawn panel */
+  #spawn { top: 76px; left: 10px; width: 168px; padding: 12px; z-index: 5; max-height: calc(100% - 150px); overflow-y: auto; }
+  .spawn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .spawn-btn { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 9px 4px 7px; background: #22262d; border: 1px solid var(--line); border-radius: 8px; color: var(--txt); cursor: pointer; font-size: 11px; line-height: 1.15; }
+  .spawn-btn:hover { border-color: var(--acc); background: #2a2f37; }
+  .spawn-btn.active { border-color: var(--acc); background: #33231a; }
+  .sw { width: 26px; height: 26px; border-radius: 5px; border: 1px solid rgba(255,255,255,.25); }
+  .sw.round { border-radius: 50%; }
+  .spawn-btn .key { font-size: 9px; color: var(--dim); }
+  .mini-note { margin-top: 10px; font-size: 10px; color: var(--dim); line-height: 1.5; }
+  /* right panel */
+  #right { top: 76px; right: 10px; width: 208px; padding: 12px; z-index: 5; max-height: calc(100% - 150px); overflow-y: auto; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tbtn { flex: 1 1 auto; padding: 7px 6px; background: #22262d; border: 1px solid var(--line); border-radius: 7px; color: var(--txt); cursor: pointer; font-size: 11px; min-width: 56px; }
+  .tbtn:hover { border-color: var(--acc); }
+  .tbtn.active { border-color: var(--acc); background: #33231a; color: var(--acc2); }
+  .tbtn.danger { border-color: #5a2323; }
+  .tbtn.danger:hover { border-color: var(--bad); }
+  .row { margin-top: 12px; }
+  .row label { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); margin-bottom: 4px; }
+  .row label b { color: var(--txt); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--acc); }
+  .gdir { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .gdir .tbtn { min-width: 0; padding: 6px 2px; font-size: 10px; }
+  .chal { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 7px 8px; margin-top: 6px; background: #1b1f25; border: 1px solid var(--line); border-radius: 7px; font-size: 11px; }
+  .chal button { background: var(--acc); border: 0; color: #16100a; font-weight: 700; border-radius: 6px; padding: 5px 9px; cursor: pointer; font-size: 11px; }
+  .chal button:hover { background: var(--acc2); }
+  #chalStatus { margin-top: 8px; font-size: 11px; line-height: 1.5; color: var(--acc2); min-height: 16px; }
+  /* bottom hint */
+  #hint { bottom: 10px; left: 50%; transform: translateX(-50%); padding: 7px 14px; font-size: 11px; color: var(--dim); z-index: 5; white-space: nowrap; }
+  #hint b { color: var(--txt); }
+  #toast { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--acc); color: var(--acc2); padding: 8px 16px; border-radius: 20px; font-size: 12px; z-index: 9; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #toast.show { opacity: 1; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 900px) {
+    #spawn { width: 140px; } #right { width: 180px; }
+    #hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="CHAOS LAB physics sandbox: spawn objects, drag them, change gravity and blow things up"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<div id="topbar" class="panel">
+  <div class="logo">CHAOS <b>LAB</b><span>PHYSICS PLAYGROUND</span></div>
+  <div class="stat"><div class="v" id="stFps">60</div><div class="k">FPS</div></div>
+  <div class="stat"><div class="v" id="stObj">0</div><div class="k">Objects</div></div>
+  <div class="stat"><div class="v" id="stGrav">9.8</div><div class="k">Gravity m/s²</div></div>
+  <div class="stat"><div class="v" id="stScore">0</div><div class="k">Chaos pts</div></div>
+  <div id="physState">RUNNING</div>
+</div>
+
+<div id="spawn" class="panel">
+  <h2>Spawn objects</h2>
+  <div class="spawn-grid" id="spawnGrid"></div>
+  <div class="mini-note">Click a part to drop it in the lab. Drag parts with the mouse to throw them. <b>1–0</b> are shortcuts.</div>
+</div>
+
+<div id="right" class="panel">
+  <h2>Tools</h2>
+  <div class="seg" id="toolSeg">
+    <button class="tbtn active" data-tool="grab">Grab</button>
+    <button class="tbtn" data-tool="delete">Delete</button>
+    <button class="tbtn" data-tool="boom">Detonate</button>
+  </div>
+  <div class="row">
+    <label>Gravity strength <b id="gravVal">1.00×</b></label>
+    <input type="range" id="gravSlider" min="0" max="3" step="0.05" value="1">
+  </div>
+  <div class="row">
+    <label>Gravity direction</label>
+    <div class="gdir" id="gdir">
+      <button class="tbtn" data-dir="down">Down</button>
+      <button class="tbtn" data-dir="up">Up</button>
+      <button class="tbtn" data-dir="left">Left</button>
+      <button class="tbtn" data-dir="right">Right</button>
+      <button class="tbtn" data-dir="fwd">Forward</button>
+      <button class="tbtn" data-dir="back">Back</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>Presets</label>
+    <div class="seg">
+      <button class="tbtn" data-preset="earth">Earth</button>
+      <button class="tbtn" data-preset="moon">Moon</button>
+      <button class="tbtn" data-preset="zero">Zero-G</button>
+      <button class="tbtn" data-preset="jupiter">Jupiter</button>
+    </div>
+  </div>
+  <div class="row">
+    <label>Simulation</label>
+    <div class="seg">
+      <button class="tbtn" id="btnPause">Pause</button>
+      <button class="tbtn danger" id="btnReset">Reset lab</button>
+    </div>
+  </div>
+  <div class="row">
+    <h2>Lab challenges</h2>
+    <div id="chalList"></div>
+    <div id="chalStatus"></div>
+  </div>
+</div>
+
+<div id="hint" class="panel"><b>Drag</b> parts to move &amp; throw · <b>Scroll</b> zoom · <b>Right-drag</b> orbit · <b>Space</b> pause · <b>R</b> reset · <b>Del</b> remove selected</div>
+<div id="toast"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.min.js",
+  "cannon-es": "./vendor/cannon-es.min.js"
+} }
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
