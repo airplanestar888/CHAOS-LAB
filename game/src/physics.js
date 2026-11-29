@@ -27,6 +27,8 @@ export const MATERIALS = {
   rubber:    { friction: 0.90, restitution: 0.88, density: 1100 },
   barrel:    { friction: 0.40, restitution: 0.30, density: 900 },
   explosive: { friction: 0.40, restitution: 0.30, density: 900 },
+  wheel:     { friction: 0.95, restitution: 0.25, density: 350 },
+  motor:     { friction: 0.40, restitution: 0.20, density: 900 },
   glass:     { friction: 0.15, restitution: 0.35, density: 2500 },
 };
 
@@ -34,6 +36,9 @@ export function createWorld() {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -G_EARTH, 0) });
   world.broadphase = new CANNON.SAPBroadphase(world);
   world.allowSleep = true;
+  // more solver iterations so weld (lock/hinge) constraints hold rigidly
+  // instead of stretching under load
+  world.solver.iterations = 15;
   world.defaultContactMaterial.friction = 0.5;
   world.defaultContactMaterial.restitution = 0.1;
 
@@ -67,23 +72,25 @@ export function setGravity(world, dirName, mult) {
   world.gravity.set(d[0] * g, d[1] * g, d[2] * g);
 }
 
-export function bodyFor(mats, kind, size, pos) {
-  // kind: material name; size: [sx, sy, sz] for box or radius for sphere/cylinder.
+export function bodyFor(mats, kind, size, pos, shape = 'box') {
+  // kind: material name; size: [sx, sy, sz] for box, [r] for sphere, [r, h] for cylinder.
+  // shape picks the collision shape explicitly (a wheel is a rubber cylinder,
+  // not a rubber sphere).
   const mat = mats[kind] || mats.wood;
   const density = (MATERIALS[kind] || MATERIALS.wood).density;
-  let shape, volume;
-  if (kind === 'rubber' || kind === 'glass') {
-    shape = new CANNON.Sphere(size[0]);
+  let shapeObj, volume;
+  if (shape === 'sphere') {
+    shapeObj = new CANNON.Sphere(size[0]);
     volume = (4 / 3) * Math.PI * Math.pow(size[0], 3);
-  } else if (kind === 'barrel' || kind === 'explosive') {
-    shape = new CANNON.Cylinder(size[0], size[0], size[1], 14);
+  } else if (shape === 'cylinder') {
+    shapeObj = new CANNON.Cylinder(size[0], size[0], size[1], 14);
     volume = Math.PI * size[0] * size[0] * size[1];
   } else {
-    shape = new CANNON.Box(new CANNON.Vec3(size[0] / 2, size[1] / 2, size[2] / 2));
+    shapeObj = new CANNON.Box(new CANNON.Vec3(size[0] / 2, size[1] / 2, size[2] / 2));
     volume = size[0] * size[1] * size[2];
   }
   const mass = Math.max(0.2, volume * density);
-  const body = new CANNON.Body({ mass, material: mat, shape });
+  const body = new CANNON.Body({ mass, material: mat, shape: shapeObj });
   body.position.set(pos[0], pos[1], pos[2]);
   body.angularDamping = 0.12;
   body.linearDamping = 0.01;

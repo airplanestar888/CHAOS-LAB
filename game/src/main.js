@@ -7,12 +7,18 @@ import { ObjectManager, SPAWN_TYPES } from './objects.js';
 import { Interact } from './interact.js';
 import { UI } from './ui.js';
 import { Challenges } from './challenges.js';
+import { SoundFX } from './audio.js';
+import { WeldManager } from './welds.js';
 
+const sfx = new SoundFX();
 const canvas = document.getElementById('scene');
 const renderer = createRenderer(canvas);
 const { scene, camera } = createScene();
 const { world, mats, floorMat } = createWorld();
 const objects = new ObjectManager(world, scene, mats);
+const welds = new WeldManager(world, scene);
+// deleting a part drops every weld that touched it
+objects.onRemove = (item) => welds.removeFor(item);
 
 // ---- static lab colliders (match the visible room) ----
 function addStaticBox(sx, sy, sz, x, y, z, rotX = 0, rotY = 0) {
@@ -107,10 +113,22 @@ function updateBursts(dt) {
 // ---- game state ----
 let paused = false;
 let score = 0;
+let best = 0;
+try { best = parseInt(localStorage.getItem('chaoslab.best') || '0', 10) || 0; } catch { best = 0; }
 let gravDir = 'down';
 let gravMult = 1;
 const pendingBooms = new Set(); // item ids queued to detonate (chain reactions)
 let chaosTimer = 0;
+// juice state
+let combo = 1, lastBoomAt = 0;
+let timeScale = 1, slowmoT = 0;
+let shake = 0;
+let snapOn = false;
+let weldPick = null; // first weld endpoint, while the player picks the second
+
+function saveBest() {
+  try { localStorage.setItem('chaoslab.best', String(best)); } catch { /* storage may be unavailable */ }
+}
 
 function currentGravity() {
   const d = { down: [0, -1, 0], up: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], fwd: [0, 0, -1], back: [0, 0, 1] }[gravDir];
@@ -131,16 +149,72 @@ function detonate(item, delay = 0) {
 }
 
 function doBoom(pos, radius, power, big) {
+  const now = performance.now();
+  combo = (now - lastBoomAt < 2000) ? combo + 1 : 1;
+  lastBoomAt = now;
   const hit = explode(world, pos, radius, power);
   spawnBurst(pos, big);
-  score += 25 + Math.min(hit, 12);
-  // chain: nearby explosives go off a beat later
+  const pts = (25 + Math.min(hit, 12)) * combo;
+  score += pts;
+  if (score > best) { best = score; saveBest(); }
+  popupAt(pos, `+${pts}${combo > 1 ? ' ×' + combo : ''}`);
+  sfx.boom(big);
+  shake = Math.min(0.55, shake + (big ? 0.3 : 0.15) + Math.min(hit, 12) * 0.008);
+  // chain: nearby explosives go off a beat later; 2+ chained = a 3+ blast,
+  // which earns a brief slow-motion beat
+  let chained = 0;
   for (const it of objects.list()) {
     if (it.type.id !== 'explosive') continue;
     const d = Math.hypot(it.body.position.x - pos[0], it.body.position.y - pos[1], it.body.position.z - pos[2]);
-    if (d < radius + 1.5) detonate(it, 130 + Math.random() * 160);
+    if (d < radius + 1.5) { detonate(it, 130 + Math.random() * 160); chained++; }
   }
-  ui.setStats({ fps: lastFps, count: objects.count, grav: currentGravity(), score });
+  if (chained >= 2) { timeScale = 0.3; slowmoT = 0.4; }
+  ui.setStats({ fps: lastFps, count: objects.count, grav: currentGravity(), score, best });
+  ui.setCombo(combo);
+}
+
+// ---- floating score popups (pooled divs, reused; CSS animates them) ----
+const POP_N = 8;
+const popPool = [];
+let popNext = 0;
+(function initPopups() {
+  const box = document.getElementById('popups');
+  for (let i = 0; i < POP_N; i++) {
+    const el = document.createElement('div');
+    el.className = 'pop';
+    box.appendChild(el);
+    popPool.push(el);
+  }
+})();
+const _proj = new THREE.Vector3();
+function popupAt(pos, text) {
+  _proj.set(pos[0], pos[1] + 0.6, pos[2]).project(camera);
+  if (_proj.z > 1) return;
+  const el = popPool[popNext];
+  popNext = (popNext + 1) % POP_N;
+  el.textContent = text;
+  el.style.left = `${(_proj.x * 0.5 + 0.5) * window.innerWidth}px`;
+  el.style.top = `${(-_proj.y * 0.5 + 0.5) * window.innerHeight}px`;
+  el.classList.remove('show');
+  void el.offsetWidth; // restart the CSS transition
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 950);
+}
+
+// ---- weld selection highlight ----
+function setWeldPick(item) {
+  if (weldPick) {
+    weldPick.mesh.material.emissive.setHex(weldPick._savedEmissive ?? 0x000000);
+    weldPick.mesh.material.emissiveIntensity = weldPick._savedEmissiveIntensity ?? 0;
+  }
+  weldPick = item;
+  if (item) {
+    item._savedEmissive = item.mesh.material.emissive.getHex();
+    item._savedEmissiveIntensity = item.mesh.material.emissiveIntensity;
+    item.mesh.material.emissive.setHex(0x7a3c00);
+    item.mesh.material.emissiveIntensity = 0.9;
+  }
 }
 
 function armExplosive(item) {
@@ -151,12 +225,31 @@ function armExplosive(item) {
   });
 }
 
-function spawn(typeId) {
-  const x = (Math.random() - 0.5) * 3, z = (Math.random() - 0.5) * 3;
-  const item = objects.spawn(typeId, [x, 7.5, z]);
-  if (!item) return;
+function spawn(typeId, pos) {
+  let x, z;
+  if (pos) { x = pos[0]; z = pos[2]; }
+  else {
+    x = (Math.random() - 0.5) * 3;
+    z = (Math.random() - 0.5) * 3;
+    if (snapOn) { x = Math.round(x * 2) / 2; z = Math.round(z * 2) / 2; }
+  }
+  const y = pos ? pos[1] : 7.5;
+  const item = objects.spawn(typeId, [x, y, z]);
+  if (!item) return null;
   if (item.type.id === 'explosive') armExplosive(item);
+  // impact thuds, volume by hit speed (shared global throttle inside SoundFX)
+  item.body.addEventListener('collide', (e) => {
+    sfx.thud(Math.abs(e.contact.getImpactVelocityAlongNormal()));
+  });
+  interact.lastPicked = item.body;
+  sfx.click();
   ui.toast(`${item.type.label} dropped — drag it, throw it, stack it.`, 1400);
+  return item;
+}
+
+// Deterministic spawn at an exact spot (used by the automated test).
+function spawnAt(typeId, x, y, z) {
+  return spawn(typeId, [x, y, z]);
 }
 
 // ---- UI wiring ----
@@ -173,6 +266,9 @@ const ui = new UI({
     objects.clear();
     challenges.stop(true);
     score = 0;
+    combo = 1;
+    timeScale = 1; slowmoT = 0; shake = 0;
+    setWeldPick(null);
     gravDir = 'down'; gravMult = 1;
     setGravity(world, 'down', 1);
     document.getElementById('gravSlider').value = '1';
@@ -180,6 +276,8 @@ const ui = new UI({
     for (const x of document.querySelectorAll('#gdir .tbtn')) x.classList.toggle('active', x.dataset.dir === 'down');
     ui.setPaused(false); paused = false;
     ui.setChallengeStatus('');
+    ui.setCombo(1);
+    ui.setStats({ fps: lastFps, count: objects.count, grav: currentGravity(), score, best });
     ui.toast('Lab reset — clean floor, Earth gravity.');
   },
   onChallenge: (id) => challenges.start(id),
@@ -190,7 +288,24 @@ const ui = new UI({
       if (item) objects.remove(item.id);
     }
   },
-  onToolCycle: () => {},
+  onRotate: (dir) => {
+    if (interact.rotateSelected(dir)) sfx.click();
+  },
+  onSnapToggle: () => {
+    snapOn = !snapOn;
+    ui.setSnap(snapOn);
+    ui.toast(snapOn ? 'Grid snap ON — spawns land on the 0.5 m grid.' : 'Grid snap off.');
+  },
+  onMute: () => {
+    sfx.setMuted(!sfx.muted);
+    ui.setMuted(sfx.muted);
+  },
+  onClearWelds: () => {
+    const n = welds.count;
+    welds.clear();
+    setWeldPick(null);
+    ui.toast(n ? `${n} weld${n > 1 ? 's' : ''} removed.` : 'No welds to clear.');
+  },
   challengeDefs: () => challenges.defs(),
   tool: () => ui.tool,
 });
@@ -199,6 +314,35 @@ const interact = new Interact(canvas, camera, objects, world, {
   tool: () => ui.tool,
   onBoom: (p) => doBoom([p.x, Math.max(0.3, p.y), p.z], 6, 48, true),
   onDelete: () => {},
+  onWeld: (item, altKey) => {
+    if (altKey) {
+      const n = welds.removeFor(item);
+      ui.toast(n ? `Unwelded ${item.type.label} (${n} weld${n > 1 ? 's' : ''} removed).` : `${item.type.label} has no welds.`);
+      return;
+    }
+    if (!weldPick) {
+      setWeldPick(item);
+      ui.toast(`Weld: ${item.type.label} picked — click a second part to join them.`);
+      return;
+    }
+    if (weldPick === item) { setWeldPick(null); ui.toast('Weld cancelled.'); return; }
+    const first = weldPick;
+    setWeldPick(null);
+    const w = welds.weld(first, item);
+    if (w) {
+      sfx.weld();
+      ui.toast(w.hinge
+        ? `Wheel welded — it drives! Weld ${first.type.label} + ${item.type.label}.`
+        : `Welded ${first.type.label} + ${item.type.label} — one solid structure.`);
+    } else if (welds.find(first, item)) {
+      ui.toast('Those two are already welded.');
+    } else {
+      ui.toast(`Weld cap reached (${welds.count} welds). Clear some first.`);
+    }
+  },
+  onWeldEmpty: () => {
+    if (weldPick) { setWeldPick(null); ui.toast('Weld cancelled.'); }
+  },
 });
 
 // ---- starter scene: a small welcome stack + one explosive, so the lab is alive ----
@@ -217,7 +361,11 @@ const interact = new Interact(canvas, camera, objects, world, {
 // ---- main loop ----
 resize(renderer, camera);
 window.addEventListener('resize', () => resize(renderer, camera));
+// first gesture unlocks audio (headless: ensure() just no-ops if it stays suspended)
+window.addEventListener('pointerdown', () => sfx.unlock());
+window.addEventListener('keydown', () => sfx.unlock());
 
+const _thrustDir = new THREE.Vector3();
 let lastFps = 60, frames = 0, fpsT = 0, last = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
@@ -226,24 +374,78 @@ function loop(now) {
   frames++; fpsT += dt;
   if (fpsT >= 0.5) { lastFps = Math.round(frames / fpsT); frames = 0; fpsT = 0; }
 
+  // slow-motion beat decays on real time, then the sim eases back to 1×
+  if (slowmoT > 0) { slowmoT -= dt; if (slowmoT <= 0) timeScale = 1; }
+  const simDt = dt * timeScale;
+
   if (!paused) {
     interact.update();
-    stepWorld(world, dt);
+    // motors push along their local +Z (nozzle at the back, -Z).
+    // NOTE: a per-frame impulse, not applyForce: cannon-es clears body forces
+    // after every solver substep, so a once-per-frame force only drives the
+    // first substep and the thrust would be frame-rate dependent. An impulse
+    // of F*dt is exact at any frame rate.
+    for (const it of objects.list()) {
+      if (it.type.id !== 'motor') continue;
+      _thrustDir.set(0, 0, 1).applyQuaternion(it.body.quaternion);
+      const j = it.body.mass * 14 * simDt;
+      it.body.wakeUp();
+      it.body.applyImpulse(new CANNON.Vec3(_thrustDir.x * j, _thrustDir.y * j, _thrustDir.z * j), new CANNON.Vec3(0, 0, 0));
+    }
+    stepWorld(world, simDt);
     objects.sync();
+    welds.sync();
     // chaos points: fast-moving bodies earn a trickle
-    chaosTimer += dt;
+    chaosTimer += simDt;
     if (chaosTimer > 0.5) {
       chaosTimer = 0;
       let fast = 0;
       for (const it of objects.list()) if (it.body.velocity.length() > 7) fast++;
       score += fast;
+      if (score > best) { best = score; saveBest(); }
     }
-    const status = challenges.update(dt);
+    // combo window: 2 s without a blast resets the multiplier
+    if (combo > 1 && performance.now() - lastBoomAt > 2000) { combo = 1; ui.setCombo(1); }
+    const status = challenges.update(simDt);
     ui.setChallengeStatus(status);
   }
-  updateBursts(dt);
-  ui.setStats({ fps: lastFps, count: objects.count, grav: currentGravity(), score });
+  updateBursts(simDt);
+  ui.setStats({ fps: lastFps, count: objects.count, grav: currentGravity(), score, best });
+  // screen shake: re-aim from the orbit base, then jitter, then decay
+  if (shake > 0.001) {
+    interact.applyCamera();
+    camera.position.x += (Math.random() - 0.5) * shake;
+    camera.position.y += (Math.random() - 0.5) * shake;
+    camera.position.z += (Math.random() - 0.5) * shake;
+    camera.lookAt(interact.target);
+    shake *= Math.exp(-5 * dt);
+  }
   renderer.render(scene, camera);
 }
-ui.setStats({ fps: 60, count: objects.count, grav: G_EARTH, score: 0 });
+ui.setStats({ fps: 60, count: objects.count, grav: G_EARTH, score: 0, best });
+ui.setSnap(false);
 requestAnimationFrame(loop);
+
+// Debug/test handle: deterministic spawns, welds and live state for the
+// automated Playwright test. Harmless in normal play.
+window.__chaos = {
+  objects, welds, sfx, ui, interact,
+  spawnAt,
+  weldByIds: (a, b) => welds.weld(objects.items.get(a), objects.items.get(b)),
+  detonateById: (id) => { const it = objects.items.get(id); if (it) detonate(it); },
+  state: () => ({
+    score, best, combo, timeScale, shake, snapOn,
+    welds: welds.count, objects: objects.count,
+    muted: sfx.muted, audioReady: !!sfx.ctx,
+  }),
+  itemPos: (id) => {
+    const it = objects.items.get(id);
+    return it ? [it.body.position.x, it.body.position.y, it.body.position.z] : null;
+  },
+  // Project a world point to screen pixels (for the automated test to aim
+  // the mouse at a specific part).
+  screenPos: (x, y, z) => {
+    _proj.set(x, y, z).project(camera);
+    return [(_proj.x * 0.5 + 0.5) * window.innerWidth, (-_proj.y * 0.5 + 0.5) * window.innerHeight];
+  },
+};

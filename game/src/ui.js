@@ -4,7 +4,7 @@ import { PRESETS } from './physics.js';
 
 export class UI {
   constructor(hooks) {
-    this.hooks = hooks; // { onSpawn(id), onTool(t), onGravity(dir, mult), onPause(), onReset(), onChallenge(id), tool() }
+    this.hooks = hooks; // { onSpawn(id), onTool(t), onGravity(dir, mult), onPause(), onReset(), onChallenge(id), onRotate(dir), onSnapToggle(), onMute(), onClearWelds(), tool() }
     this.tool = 'grab';
     this.gravDir = 'down';
     this.gravMult = 1;
@@ -89,17 +89,21 @@ export class UI {
   bindSim() {
     this.$('btnPause').addEventListener('click', () => this.hooks.onPause());
     this.$('btnReset').addEventListener('click', () => this.hooks.onReset());
+    this.$('btnMute').addEventListener('click', () => this.hooks.onMute());
+    this.$('btnUnweld').addEventListener('click', () => this.hooks.onClearWelds());
   }
 
   bindKeys() {
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-      const t = SPAWN_TYPES.find((s) => s.key === e.key);
+      const t = SPAWN_TYPES.find((s) => s.key && s.key.toLowerCase() === e.key.toLowerCase());
       if (t) { this.hooks.onSpawn(t.id); return; }
       if (e.code === 'Space') { e.preventDefault(); this.hooks.onPause(); }
       else if (e.key === 'r' || e.key === 'R') this.hooks.onReset();
       else if (e.key === 'Delete' || e.key === 'Backspace') this.hooks.onDeleteKey();
-      else if (e.key === 'g' || e.key === 'G') this.hooks.onToolCycle();
+      else if (e.key === 'q' || e.key === 'Q') this.hooks.onRotate(1);
+      else if (e.key === 'e' || e.key === 'E') this.hooks.onRotate(-1);
+      else if (e.key === 'g' || e.key === 'G') this.hooks.onSnapToggle();
     });
   }
 
@@ -110,11 +114,27 @@ export class UI {
     st.classList.toggle('paused', paused);
   }
 
-  setStats({ fps, count, grav, score }) {
+  setStats({ fps, count, grav, score, best }) {
     this.$('stFps').textContent = fps;
     this.$('stObj').textContent = count;
     this.$('stGrav').textContent = grav.toFixed(1);
     this.$('stScore').textContent = score;
+    if (best != null) this.$('stBest').textContent = best;
+  }
+
+  // Combo badge: visible only while the multiplier is above x1.
+  setCombo(n) {
+    const el = this.$('comboBadge');
+    el.style.display = n > 1 ? '' : 'none';
+    if (n > 1) el.textContent = `COMBO ×${n}`;
+  }
+
+  setSnap(on) {
+    this.$('snapState').textContent = on ? 'Snap: ON (0.5 m)' : 'Snap: off';
+  }
+
+  setMuted(m) {
+    this.$('btnMute').textContent = m ? 'Sound: Off' : 'Sound: On';
   }
 
   setChallengeStatus(text) { this.$('chalStatus').textContent = text || ''; }

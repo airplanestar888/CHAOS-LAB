@@ -1,5 +1,6 @@
-// CHAOS LAB — pointer interaction: grab & throw, orbit camera, delete, detonate.
+// CHAOS LAB — pointer interaction: grab & throw, orbit camera, delete, detonate, weld.
 import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
 
 const DRAG_STIFFNESS = 9;   // how hard the mouse pulls a held body
 const DRAG_MAX_SPEED = 26;  // cap so throws stay sane
@@ -10,10 +11,11 @@ export class Interact {
     this.camera = camera;
     this.objects = objects;
     this.world = world;
-    this.hooks = hooks; // { onBoom(pos), onDelete(item), tool() }
+    this.hooks = hooks; // { onBoom(pos), onDelete(item), onWeld(item, altKey), onWeldEmpty(), tool() }
     this.ray = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.drag = null; // { body, offset: Vector3, plane: Plane, last: Vector3 }
+    this.lastPicked = null; // body of the last part the player grabbed or clicked (Q/E rotates it)
     this.orbit = null; // { x, y, button }
     // camera orbit state
     this.target = new THREE.Vector3(0, 1, -1);
@@ -73,10 +75,21 @@ export class Interact {
       if (p) this.hooks.onBoom(new THREE.Vector3(p.x, p.y, p.z));
       return;
     }
+    if (tool === 'weld') {
+      // Alt+click unwelds the part; plain click picks weld endpoints A then B.
+      if (hit) {
+        const item = this.objects.byBody(this.bodyOf(hit.object));
+        if (item) this.hooks.onWeld(item, e.altKey);
+      } else {
+        this.hooks.onWeldEmpty();
+      }
+      return;
+    }
     // grab tool
     if (hit) {
       const body = this.bodyOf(hit.object);
       if (!body) return;
+      this.lastPicked = body;
       body.wakeUp();
       body.velocity.set(0, 0, 0);
       body.angularVelocity.set(0, 0, 0);
@@ -141,6 +154,18 @@ export class Interact {
       this.canvas.style.cursor = '';
     }
     this.orbit = null;
+  }
+
+  // Rotate the held (dragged) part, or the last part picked, by 15° around Y.
+  // Returns false when nothing is selected.
+  rotateSelected(dir) {
+    const body = this.drag ? this.drag.body : this.lastPicked;
+    if (!body) return false;
+    const q = new CANNON.Quaternion();
+    q.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), dir * Math.PI / 12);
+    body.quaternion = q.mult(body.quaternion);
+    body.wakeUp();
+    return true;
   }
 
   update() {

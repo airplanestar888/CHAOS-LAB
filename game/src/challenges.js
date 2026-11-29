@@ -25,8 +25,8 @@ export class Challenges {
     this.stop(true);
     const O = this.objects;
     if (id === 'tower') {
-      this.active = { id, name: 'Tallest tower', t: 0, data: { best: 0 } };
-      this.hooks.toast('Tower challenge: stack parts as high as you can.');
+      this.active = { id, name: 'Tallest tower', t: 0, data: { best: 0, tier: 0, tiers: [3, 5, 7] } };
+      this.hooks.toast('Tower challenge: stack parts as high as you can. Tiers: 3 m / 5 m / 7 m.');
     } else if (id === 'domino') {
       // a gentle S-curve of 14 dominoes, 0.9 m apart
       for (let i = 0; i < 14; i++) {
@@ -81,8 +81,14 @@ export class Challenges {
       let top = 0;
       for (const it of O.list()) top = Math.max(top, it.body.position.y);
       a.data.best = Math.max(a.data.best, top);
+      const reached = a.data.tiers.filter((t) => a.data.best >= t).length;
+      if (reached > a.data.tier) {
+        a.data.tier = reached;
+        this.hooks.toast(`Tower tier ${reached} reached — ${a.data.tiers[reached - 1]} m!`);
+      }
       this.best.tower = `${a.data.best.toFixed(1)} m`;
-      return `Tallest tower — now ${top.toFixed(1)} m · best ${a.data.best.toFixed(1)} m`;
+      const next = a.data.tiers[reached];
+      return `Tallest tower — now ${top.toFixed(1)} m · best ${a.data.best.toFixed(1)} m · tier ${reached}/3${next ? ` (next: ${next} m)` : ' · ALL TIERS!'}`;
     }
     if (a.id === 'domino') {
       let down = 0;

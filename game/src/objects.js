@@ -17,6 +17,8 @@ export const SPAWN_TYPES = [
   { id: 'ramp',      label: 'Ramp',          color: 0x5a6472, shape: 'ramp',     size: [2.4, 0.25, 1.6], kind: 'metal',     key: '8' },
   { id: 'domino',    label: 'Domino',        color: 0xf2f2f2, shape: 'box',      size: [0.55, 1.25, 0.16], kind: 'wood',     key: '9' },
   { id: 'heavy',     label: 'Heavy ball',    color: 0x2b2f36, shape: 'sphere',   size: [0.95],          kind: 'metal',     key: '0' },
+  { id: 'wheel',     label: 'Wheel',         color: 0x17181a, shape: 'cylinder', size: [0.45, 0.3],     kind: 'wheel',     key: 'w' },
+  { id: 'motor',     label: 'Motor',         color: 0x3a3f47, shape: 'box',      size: [1.2, 0.7, 0.9], kind: 'motor',     key: 'm' },
 ];
 
 const byId = Object.fromEntries(SPAWN_TYPES.map((t) => [t.id, t]));
@@ -55,6 +57,24 @@ function makeMesh(type) {
     band.position.y = type.size[1] * 0.28;
     mesh.add(band);
   }
+  if (type.id === 'wheel') {
+    // orange hub disc through the tyre, so the spin reads at a glance
+    const hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(type.size[0] * 0.55, type.size[0] * 0.55, type.size[1] + 0.08, 16),
+      new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.4, metalness: 0.6, emissive: 0xff7a1a, emissiveIntensity: 0.25 }),
+    );
+    mesh.add(hub);
+  }
+  if (type.id === 'motor') {
+    // exhaust nozzle at the back (-Z): thrust pushes the motor toward +Z
+    const nozzle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.3, 0.3, 14),
+      new THREE.MeshStandardMaterial({ color: 0x22242a, roughness: 0.4, metalness: 0.8, emissive: 0xff7a1a, emissiveIntensity: 0.9 }),
+    );
+    nozzle.rotation.x = Math.PI / 2;
+    nozzle.position.z = -type.size[2] / 2 - 0.1;
+    mesh.add(nozzle);
+  }
   return mesh;
 }
 
@@ -66,6 +86,10 @@ export class ObjectManager {
     this.items = new Map(); // id -> { id, type, body, mesh, born }
     this.order = []; // spawn order for the cap
   }
+
+  // Called by the owner (main.js) when an item is removed, so constraints,
+  // listeners or other per-item state can be cleaned up.
+  onRemove = null;
 
   spawn(typeId, pos) {
     const type = byId[typeId];
@@ -83,7 +107,12 @@ export class ObjectManager {
       body.position.set(pos[0], Math.max(0.6, pos[1]), pos[2]);
       body.quaternion.setFromEuler(-0.5, 0, 0);
     } else {
-      body = bodyFor(this.mats, type.kind, type.size, pos);
+      body = bodyFor(this.mats, type.kind, type.size, pos, type.shape);
+      if (type.id === 'wheel') {
+        // lay the cylinder flat: its local Y axis (the axle) points along world X,
+        // so the wheel rolls along Z. The mesh follows the body quaternion.
+        body.quaternion.setFromEuler(0, 0, Math.PI / 2);
+      }
     }
     this.world.addBody(body);
     this.scene.add(mesh);
@@ -103,6 +132,7 @@ export class ObjectManager {
     item.mesh.geometry.dispose();
     this.items.delete(id);
     this.order = this.order.filter((x) => x !== id);
+    if (this.onRemove) this.onRemove(item);
     return true;
   }
 
