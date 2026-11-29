@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ff7a1a'/%3E%3Ctext x='16' y='23' font-size='18' font-weight='bold' text-anchor='middle' fill='%2316100a' font-family='system-ui'%3EC%3C/text%3E%3C/svg%3E">
 <title>CHAOS LAB — Physics Playground</title>
 <style>
@@ -22,6 +22,7 @@
   .stat .k { font-size: 9px; letter-spacing: .12em; color: var(--dim); text-transform: uppercase; }
   #physState { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; background: #123524; color: var(--ok); white-space: nowrap; }
   #physState.paused { background: #3a2a12; color: var(--acc2); }
+  #btnTouch { padding: 4px 10px; font-size: 11px; min-width: 0; }
   /* left spawn panel */
   #spawn { top: 76px; left: 10px; width: 168px; padding: 12px; z-index: 5; max-height: calc(100% - 150px); overflow-y: auto; }
   .spawn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
@@ -59,6 +60,26 @@
   .pop { position: absolute; transform: translate(-50%, -50%); font-weight: 800; font-size: 17px; color: var(--acc2); text-shadow: 0 1px 4px rgba(0,0,0,.8); opacity: 0; white-space: nowrap; transition: transform .9s ease-out, opacity .9s ease-out; }
   .pop.show { opacity: 1; transform: translate(-50%, -130%); }
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  button { touch-action: manipulation; }
+  /* touch controls: hidden on desktop, shown in touch mode */
+  #touchbar { display: none; bottom: 100px; left: 8px; right: 8px; padding: 8px; z-index: 6; gap: 8px; overflow-x: auto; flex-wrap: nowrap; }
+  #touchbar .tbtn { min-width: 64px; min-height: 44px; padding: 10px 12px; font-size: 13px; flex: 0 0 auto; }
+  #touchHint { display: none; top: 64px; left: 50%; transform: translateX(-50%); padding: 7px 14px; font-size: 11px; color: var(--dim); z-index: 5; white-space: nowrap; pointer-events: none; }
+  body.touch #touchbar { display: flex; }
+  body.touch #touchHint { display: block; }
+  body.touch #hint { display: none; }
+  /* mobile layout: spawn palette becomes a bottom strip, tools hide behind a toggle */
+  body.touch #spawn { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: 92px; padding: 8px; overflow-x: auto; overflow-y: hidden; border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; }
+  body.touch .spawn-grid { display: flex; gap: 8px; }
+  body.touch .spawn-btn { min-width: 68px; min-height: 56px; flex: 0 0 auto; padding: 8px 6px; font-size: 12px; }
+  body.touch .spawn-btn .key { display: none; }
+  body.touch .mini-note { display: none; }
+  body.touch #right { display: none; }
+  body.touch #right.open { display: block; top: 64px; right: 8px; left: auto; width: 240px; max-height: calc(100% - 220px); }
+  body.touch #topbar { gap: 8px; padding: 6px 10px; max-width: calc(100vw - 16px); overflow-x: auto; }
+  body.touch .stat { min-width: 44px; }
+  body.touch .stat .v { font-size: 13px; }
+  body.touch #topbar .logo span { display: none; }
   @media (max-width: 900px) {
     #spawn { width: 140px; } #right { width: 180px; }
     #hint { display: none; }
@@ -78,6 +99,7 @@
   <div class="stat"><div class="v" id="stBest">0</div><div class="k">Best</div></div>
   <div id="comboBadge" style="display:none; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 20px; background: #ff7a1a; color: #16100a; white-space: nowrap;">COMBO ×2</div>
   <div id="physState">RUNNING</div>
+  <button class="tbtn" id="btnTouch">Touch: Off</button>
 </div>
 
 <div id="spawn" class="panel">
@@ -139,6 +161,20 @@
 </div>
 
 <div id="hint" class="panel"><b>Drag</b> parts to move &amp; throw · <b>Weld</b> click A then B (Alt+click unwelds) · <b>Q/E</b> rotate · <b>G</b> snap · <b>Scroll</b> zoom · <b>Right-drag</b> orbit · <b>Space</b> pause · <b>R</b> reset · <b>Del</b> remove selected · <span id="snapState">Snap: off</span></div>
+<div id="touchHint" class="panel">Tap floor to drop part · Drag part to throw · Drag empty space to orbit · Pinch to zoom</div>
+<div id="touchbar" class="panel" role="toolbar" aria-label="Touch controls">
+  <button class="tbtn" id="tbPause">Pause</button>
+  <button class="tbtn danger" id="tbReset">Reset</button>
+  <button class="tbtn" id="tbDelete">Delete</button>
+  <button class="tbtn" id="tbWeld">Weld</button>
+  <button class="tbtn" id="tbRotate">Rotate</button>
+  <button class="tbtn" id="tbSnap">Snap</button>
+  <button class="tbtn" id="tbMute">Sound: On</button>
+  <button class="tbtn" id="tbEarth">Earth</button>
+  <button class="tbtn" id="tbMoon">Moon</button>
+  <button class="tbtn" id="tbZero">Zero-G</button>
+  <button class="tbtn" id="tbTools">Tools</button>
+</div>
 <div id="toast"></div>
 <div id="popups"></div>
 

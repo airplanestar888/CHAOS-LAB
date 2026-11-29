@@ -225,7 +225,7 @@ function armExplosive(item) {
   });
 }
 
-function spawn(typeId, pos) {
+function spawn(typeId, pos, quiet = false) {
   let x, z;
   if (pos) { x = pos[0]; z = pos[2]; }
   else {
@@ -243,7 +243,7 @@ function spawn(typeId, pos) {
   });
   interact.lastPicked = item.body;
   sfx.click();
-  ui.toast(`${item.type.label} dropped — drag it, throw it, stack it.`, 1400);
+  if (!quiet) ui.toast(`${item.type.label} dropped — drag it, throw it, stack it.`, 1400);
   return item;
 }
 
@@ -259,6 +259,21 @@ const challenges = new Challenges(objects, world, {
 });
 const ui = new UI({
   onSpawn: spawn,
+  onSpawnSelect: (id) => {
+    ui.setSelectedSpawn(id);
+    if (document.body.classList.contains('touch')) {
+      const t = SPAWN_TYPES.find((s) => s.id === id);
+      ui.toast(`${t ? t.label : id} selected — tap the floor to drop it.`, 1600);
+      sfx.click();
+    } else {
+      spawn(id);
+    }
+  },
+  onDeleteSelected: () => {
+    const item = interact.deleteSelected();
+    if (item) ui.toast(`${item.type.label} deleted.`);
+    else ui.toast('Nothing selected — tap a part first, then Delete.');
+  },
   onTool: () => {},
   onGravity: (dir, mult) => { gravDir = dir; gravMult = mult; setGravity(world, dir, mult); },
   onPause: () => { paused = !paused; ui.setPaused(paused); },
@@ -313,6 +328,14 @@ const ui = new UI({
 const interact = new Interact(canvas, camera, objects, world, {
   tool: () => ui.tool,
   onBoom: (p) => doBoom([p.x, Math.max(0.3, p.y), p.z], 6, 48, true),
+  onTapSpawn: (p) => {
+    // tap-to-spawn (touch mode): drop the selected part where the finger
+    // landed, clamped inside the lab, snapped when snap is on
+    let x = THREE.MathUtils.clamp(p.x, -13, 13);
+    let z = THREE.MathUtils.clamp(p.z, -13, 13);
+    if (snapOn) { x = Math.round(x * 2) / 2; z = Math.round(z * 2) / 2; }
+    spawn(ui.selectedSpawn || 'crate', [x, 1.2, z], true);
+  },
   onDelete: () => {},
   onWeld: (item, altKey) => {
     if (altKey) {
@@ -431,6 +454,9 @@ requestAnimationFrame(loop);
 window.__chaos = {
   objects, welds, sfx, ui, interact,
   spawnAt,
+  touchMode: () => document.body.classList.contains('touch'),
+  setTouchMode: (on) => ui.setTouchMode(on),
+  selectedSpawn: () => ui.selectedSpawn,
   weldByIds: (a, b) => welds.weld(objects.items.get(a), objects.items.get(b)),
   detonateById: (id) => { const it = objects.items.get(id); if (it) detonate(it); },
   state: () => ({

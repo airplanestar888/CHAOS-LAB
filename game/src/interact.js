@@ -1,9 +1,15 @@
 // CHAOS LAB — pointer interaction: grab & throw, orbit camera, delete, detonate, weld.
+// Mouse and touch share the pointer-event path. Touch adds: tap empty ground to
+// spawn the selected part, two-finger pinch to zoom, and drag-empty to orbit.
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 
 const DRAG_STIFFNESS = 9;   // how hard the mouse pulls a held body
 const DRAG_MAX_SPEED = 26;  // cap so throws stay sane
+const TAP_MAX_MOVE = 12;    // px a touch may wander and still count as a tap
+const TAP_MAX_MS = 2000;    // ms a touch may last and still count as a tap (generous:
+// the move threshold is what really separates a tap from an orbit-drag, and
+// slow devices can report the lift late, so the clock must not be the gate)
 
 export class Interact {
   constructor(canvas, camera, objects, world, hooks) {
@@ -11,12 +17,18 @@ export class Interact {
     this.camera = camera;
     this.objects = objects;
     this.world = world;
-    this.hooks = hooks; // { onBoom(pos), onDelete(item), onWeld(item, altKey), onWeldEmpty(), tool() }
+    this.hooks = hooks; // { onBoom(pos), onDelete(item), onWeld(item, altKey), onWeldEmpty(), onTapSpawn(point), tool() }
     this.ray = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.drag = null; // { body, offset: Vector3, plane: Plane, last: Vector3 }
+    this.dragPointerId = null;
     this.lastPicked = null; // body of the last part the player grabbed or clicked (Q/E rotates it)
     this.orbit = null; // { x, y, button }
+    this.orbitPointerId = null;
+    // multi-pointer state (pinch + tap detection)
+    this.pointers = new Map(); // pointerId -> { x, y, type }
+    this.pinch = null; // { d0, dist0, midX, midY }
+    this.pendingTap = null; // { x, y, t, pointerId }
     // camera orbit state
     this.target = new THREE.Vector3(0, 1, -1);
     this.yaw = 0.35;
@@ -27,7 +39,7 @@ export class Interact {
     canvas.addEventListener('pointerdown', (e) => this.onDown(e));
     canvas.addEventListener('pointermove', (e) => this.onMove(e));
     canvas.addEventListener('pointerup', (e) => this.onUp(e));
-    canvas.addEventListener('pointercancel', () => this.onUp());
+    canvas.addEventListener('pointercancel', (e) => this.onUp(e));
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); this.dist = THREE.MathUtils.clamp(this.dist + e.deltaY * 0.02, 8, 42); this.applyCamera(); }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
@@ -43,9 +55,16 @@ export class Interact {
     this.camera.lookAt(this.target);
   }
 
+  // Touch mode is a body class (auto-detected, toggleable from the HUD).
+  touchMode() { return document.body.classList.contains('touch'); }
+
   setPointer(e) {
+    this.setPointerXY(e.clientX, e.clientY);
+  }
+
+  setPointerXY(x, y) {
     const r = this.canvas.getBoundingClientRect();
-    this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.pointer.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
   }
 
   pick() {
@@ -55,12 +74,33 @@ export class Interact {
     return hits.length ? hits[0] : null;
   }
 
+  clearDragOrbit() {
+    if (this.drag) { this.drag = null; this.dragPointerId = null; this.canvas.style.cursor = ''; }
+    this.orbit = null;
+    this.orbitPointerId = null;
+  }
+
   onDown(e) {
     this.canvas.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+    // Second non-mouse pointer starts a pinch: zoom + orbit from the midpoint.
+    // Any drag/orbit in progress is dropped so the two fingers own the camera.
+    if (this.pointers.size === 2) {
+      const types = [...this.pointers.values()].map((p) => p.type);
+      if (types.every((t) => t !== 'mouse')) {
+        this.clearDragOrbit();
+        this.pendingTap = null;
+        const pts = [...this.pointers.values()];
+        const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        this.pinch = { d0: d, dist0: this.dist, midX: (pts[0].x + pts[1].x) / 2, midY: (pts[0].y + pts[1].y) / 2 };
+        return;
+      }
+    }
+    if (this.pinch) return; // a third finger does nothing while pinching
     this.setPointer(e);
     const tool = this.hooks.tool();
     // Right button always orbits; left on empty space orbits too.
-    if (e.button === 2) { this.orbit = { x: e.clientX, y: e.clientY, pan: true }; return; }
+    if (e.button === 2) { this.orbit = { x: e.clientX, y: e.clientY, pan: true }; this.orbitPointerId = e.pointerId; return; }
     if (e.button !== 0) return;
     const hit = this.pick();
     if (tool === 'delete') {
@@ -99,9 +139,15 @@ export class Interact {
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point);
       const offset = new THREE.Vector3().copy(body.position).sub(hit.point);
       this.drag = { body, offset, plane, last: new THREE.Vector3().copy(body.position) };
+      this.dragPointerId = e.pointerId;
       this.canvas.style.cursor = 'grabbing';
+    } else if (e.pointerType === 'touch' && this.touchMode()) {
+      // Touch on empty ground: maybe a tap (spawn) or the start of an orbit
+      // drag — decided on move/up, so the camera does not jump on a tap.
+      this.pendingTap = { x: e.clientX, y: e.clientY, t: performance.now(), pointerId: e.pointerId };
     } else {
       this.orbit = { x: e.clientX, y: e.clientY, pan: false };
+      this.orbitPointerId = e.pointerId;
     }
   }
 
@@ -119,8 +165,35 @@ export class Interact {
   }
 
   onMove(e) {
+    const rec = this.pointers.get(e.pointerId);
+    if (rec) { rec.x = e.clientX; rec.y = e.clientY; }
     this.setPointer(e);
-    if (this.orbit) {
+    // Pinch: distance sets the zoom, midpoint drift orbits.
+    if (this.pinch && this.pointers.size >= 2) {
+      const pts = [...this.pointers.values()];
+      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
+      if (this.pinch.d0 > 0 && d > 0) {
+        this.dist = THREE.MathUtils.clamp(this.pinch.dist0 * this.pinch.d0 / d, 8, 42);
+      }
+      this.yaw -= (midX - this.pinch.midX) * 0.005;
+      this.pitch = THREE.MathUtils.clamp(this.pitch + (midY - this.pinch.midY) * 0.005, 0.08, 1.35);
+      this.pinch.midX = midX;
+      this.pinch.midY = midY;
+      this.applyCamera();
+      return;
+    }
+    // A touch that started on empty ground: wandered far enough to be a drag,
+    // so it becomes an orbit anchored here (no camera jump).
+    if (this.pendingTap && e.pointerId === this.pendingTap.pointerId) {
+      if (Math.hypot(e.clientX - this.pendingTap.x, e.clientY - this.pendingTap.y) > TAP_MAX_MOVE) {
+        this.pendingTap = null;
+        this.orbit = { x: e.clientX, y: e.clientY, pan: false };
+        this.orbitPointerId = e.pointerId;
+      }
+      return;
+    }
+    if (this.orbit && e.pointerId === this.orbitPointerId) {
       const dx = e.clientX - this.orbit.x, dy = e.clientY - this.orbit.y;
       this.orbit.x = e.clientX; this.orbit.y = e.clientY;
       if (this.orbit.pan) {
@@ -138,7 +211,7 @@ export class Interact {
       this.applyCamera();
       return;
     }
-    if (this.drag) {
+    if (this.drag && e.pointerId === this.dragPointerId) {
       this.ray.setFromCamera(this.pointer, this.camera);
       const point = new THREE.Vector3();
       if (this.ray.ray.intersectPlane(this.drag.plane, point)) {
@@ -147,13 +220,65 @@ export class Interact {
     }
   }
 
-  onUp() {
-    if (this.drag) {
+  onUp(e) {
+    if (!e) { // no event (defensive): drop everything
+      this.pointers.clear();
+      this.pinch = null;
+      this.pendingTap = null;
+      this.clearDragOrbit();
+      return;
+    }
+    const id = e.pointerId;
+    this.pointers.delete(id);
+    // A pinch ends when a finger lifts; the finger that stays keeps orbiting
+    // from its current spot, so the camera does not jump.
+    if (this.pinch) {
+      if (this.pointers.size < 2) {
+        this.pinch = null;
+        if (this.pointers.size === 1) {
+          const [pid, p] = [...this.pointers.entries()][0];
+          this.orbit = { x: p.x, y: p.y, pan: false };
+          this.orbitPointerId = pid;
+        }
+      }
+      return;
+    }
+    // Quick touch lift on empty ground = a tap: spawn the selected part there.
+    if (this.pendingTap && id === this.pendingTap.pointerId) {
+      const t = this.pendingTap;
+      this.pendingTap = null;
+      const moved = Math.hypot(e.clientX - t.x, e.clientY - t.y);
+      if (performance.now() - t.t < TAP_MAX_MS && moved < TAP_MAX_MOVE) {
+        this.setPointerXY(t.x, t.y);
+        const p = this.floorPoint();
+        if (p && this.hooks.onTapSpawn) this.hooks.onTapSpawn(p);
+      }
+      return;
+    }
+    if (this.drag && id === this.dragPointerId) {
       // release: keep the velocity, so the throw carries
       this.drag = null;
+      this.dragPointerId = null;
       this.canvas.style.cursor = '';
+      return;
     }
-    this.orbit = null;
+    if (this.orbit && id === this.orbitPointerId) {
+      this.orbit = null;
+      this.orbitPointerId = null;
+    }
+  }
+
+  // Delete the part being dragged, or the last part picked. Returns the
+  // removed item, or null when nothing is selected.
+  deleteSelected() {
+    const body = this.drag ? this.drag.body : this.lastPicked;
+    if (!body) return null;
+    const item = this.objects.byBody(body);
+    if (!item) return null;
+    if (this.drag) { this.drag = null; this.dragPointerId = null; this.canvas.style.cursor = ''; }
+    if (this.lastPicked === body) this.lastPicked = null;
+    this.objects.remove(item.id);
+    return item;
   }
 
   // Rotate the held (dragged) part, or the last part picked, by 15° around Y.
