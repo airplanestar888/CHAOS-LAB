@@ -1,5 +1,6 @@
 // CHAOS LAB — 3D lab environment (three.js): floor, walls, props, lighting.
 import * as THREE from 'three';
+import { getTexture } from './textures.js';
 
 export const LAB = { half: 14, wallH: 9, floorY: 0 };
 
@@ -180,7 +181,8 @@ export function createScene() {
 
   // Pillars
   const pillarGeo = new THREE.CylinderGeometry(0.55, 0.7, W, 10);
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.6, metalness: 0.5 });
+  const metalTex = getTexture('metal');
+  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.6, metalness: 0.5, map: metalTex, bumpMap: metalTex, bumpScale: 0.02 });
   for (const [x, z] of [[-11.5, -11.5], [11.5, -11.5], [-11.5, 11.5], [11.5, 11.5]]) {
     const p = new THREE.Mesh(pillarGeo, pillarMat);
     p.position.set(x, W / 2, z);
@@ -197,14 +199,14 @@ export function createScene() {
   // Test platform (raised steel deck, back-left) + ramp
   const platform = new THREE.Mesh(
     new THREE.BoxGeometry(6, 0.5, 4),
-    new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.55, metalness: 0.55 }),
+    new THREE.MeshStandardMaterial({ color: 0x39404a, roughness: 0.55, metalness: 0.55, map: metalTex, bumpMap: metalTex, bumpScale: 0.02 }),
   );
   platform.position.set(-8.5, 1.0, -8.5);
   platform.castShadow = true; platform.receiveShadow = true;
   scene.add(platform);
   const ramp = new THREE.Mesh(
     new THREE.BoxGeometry(3.2, 0.3, 4.4),
-    new THREE.MeshStandardMaterial({ color: 0x2f343c, roughness: 0.6, metalness: 0.5 }),
+    new THREE.MeshStandardMaterial({ color: 0x2f343c, roughness: 0.6, metalness: 0.5, map: metalTex, bumpMap: metalTex, bumpScale: 0.02 }),
   );
   ramp.position.set(-8.5, 0.55, -5.4);
   ramp.rotation.x = -0.42;

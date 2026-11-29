@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { bodyFor } from './physics.js';
+import { getTexture } from './textures.js';
 
 export const MAX_OBJECTS = 120;
 
@@ -25,12 +26,18 @@ const byId = Object.fromEntries(SPAWN_TYPES.map((t) => [t.id, t]));
 let nextId = 1;
 
 function makeMesh(type) {
+  // Procedural texture (near-white, so it multiplies with the colour and
+  // keeps the palette) + the same map as a cheap bump for surface feel.
+  const tex = getTexture(type.kind);
   const mat = new THREE.MeshStandardMaterial({
     color: type.color,
     roughness: type.kind === 'metal' ? 0.35 : 0.8,
     metalness: type.kind === 'metal' ? 0.75 : 0.05,
     emissive: type.id === 'explosive' ? 0x571008 : 0x000000,
     emissiveIntensity: type.id === 'explosive' ? 0.7 : 0,
+    map: tex || null,
+    bumpMap: tex || null,
+    bumpScale: 0.02,
   });
   let geo;
   if (type.shape === 'sphere') geo = new THREE.SphereGeometry(type.size[0], 24, 18);

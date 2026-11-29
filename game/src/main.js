@@ -9,6 +9,8 @@ import { UI } from './ui.js';
 import { Challenges } from './challenges.js';
 import { SoundFX } from './audio.js';
 import { WeldManager } from './welds.js';
+import { BuildStore } from './builds.js';
+import { Progress } from './progress.js';
 
 const sfx = new SoundFX();
 const canvas = document.getElementById('scene');
@@ -17,6 +19,8 @@ const { scene, camera } = createScene();
 const { world, mats, floorMat } = createWorld();
 const objects = new ObjectManager(world, scene, mats);
 const welds = new WeldManager(world, scene);
+const builds = new BuildStore();
+const progress = new Progress();
 // deleting a part drops every weld that touched it
 objects.onRemove = (item) => welds.removeFor(item);
 
@@ -225,6 +229,22 @@ function armExplosive(item) {
   });
 }
 
+// Quiet exact spawn at a pose (used by save/load): all listeners attached,
+// no toast, no click sound, no lastPicked side effect. Unknown types and
+// the spawn cap return null.
+function spawnPart(typeId, pos, quat) {
+  const item = objects.spawn(typeId, pos);
+  if (!item) return null;
+  if (quat) item.body.quaternion.set(quat[0], quat[1], quat[2], quat[3]);
+  item.body.velocity.set(0, 0, 0);
+  item.body.angularVelocity.set(0, 0, 0);
+  if (item.type.id === 'explosive') armExplosive(item);
+  item.body.addEventListener('collide', (e) => {
+    sfx.thud(Math.abs(e.contact.getImpactVelocityAlongNormal()));
+  });
+  return item;
+}
+
 function spawn(typeId, pos, quiet = false) {
   let x, z;
   if (pos) { x = pos[0]; z = pos[2]; }
@@ -234,17 +254,43 @@ function spawn(typeId, pos, quiet = false) {
     if (snapOn) { x = Math.round(x * 2) / 2; z = Math.round(z * 2) / 2; }
   }
   const y = pos ? pos[1] : 7.5;
-  const item = objects.spawn(typeId, [x, y, z]);
+  const item = spawnPart(typeId, [x, y, z]);
   if (!item) return null;
-  if (item.type.id === 'explosive') armExplosive(item);
-  // impact thuds, volume by hit speed (shared global throttle inside SoundFX)
-  item.body.addEventListener('collide', (e) => {
-    sfx.thud(Math.abs(e.contact.getImpactVelocityAlongNormal()));
-  });
   interact.lastPicked = item.body;
   sfx.click();
   if (!quiet) ui.toast(`${item.type.label} dropped — drag it, throw it, stack it.`, 1400);
   return item;
+}
+
+// ---- save/load builds ----
+function saveBuild(slot) {
+  const res = builds.save(slot, objects, welds);
+  if (!res) { ui.toast('Save failed — storage unavailable.'); return false; }
+  ui.toast(`Build saved to slot ${slot} — ${res.parts} parts, ${res.welds} welds.`);
+  return true;
+}
+
+function loadBuild(slot) {
+  const data = builds.load(slot);
+  if (!data || !data.parts.length) { ui.toast(`No saved build in slot ${slot}.`); return false; }
+  challenges.stop(true);
+  setWeldPick(null);
+  objects.clear();
+  const spawned = [];
+  let skipped = 0;
+  for (const p of data.parts) {
+    const item = spawnPart(p.t, p.p, p.q);
+    if (item) spawned.push(item);
+    else { spawned.push(null); skipped++; }
+  }
+  let welded = 0;
+  for (const [a, b] of data.welds || []) {
+    const A = spawned[a], B = spawned[b];
+    if (A && B && welds.weld(A, B)) welded++;
+  }
+  ui.setStats({ fps: lastFps, count: objects.count, grav: currentGravity(), score, best });
+  ui.toast(`Build loaded from slot ${slot} — ${spawned.filter(Boolean).length} parts, ${welded} welds.${skipped ? ` ${skipped} part(s) skipped.` : ''}`);
+  return true;
 }
 
 // Deterministic spawn at an exact spot (used by the automated test).
@@ -253,9 +299,19 @@ function spawnAt(typeId, x, y, z) {
 }
 
 // ---- UI wiring ----
-const challenges = new Challenges(objects, world, {
+const challenges = new Challenges(objects, world, welds, {
   toast: (m) => ui.toast(m, 3200),
   boomAt: (p) => spawnBurst(p, true),
+  onComplete: (id) => {
+    const fresh = progress.mark(id);
+    ui.setProgress(progress.count(), challenges.defs().length, progress.level(), progress.rank());
+    ui.setChallengeDone(id);
+    if (fresh) {
+      sfx.weld();
+      const d = challenges.defs().find((x) => x.id === id);
+      ui.toast(`Challenge complete — ${d ? d.name : id}! Progress ${progress.count()}/${challenges.defs().length}.`, 3200);
+    }
+  },
 });
 const ui = new UI({
   onSpawn: spawn,
@@ -296,6 +352,8 @@ const ui = new UI({
     ui.toast('Lab reset — clean floor, Earth gravity.');
   },
   onChallenge: (id) => challenges.start(id),
+  onSaveBuild: (slot) => saveBuild(slot),
+  onLoadBuild: (slot) => loadBuild(slot),
   onDeleteKey: () => {
     const hit = interact.pick();
     if (hit) {
@@ -447,18 +505,22 @@ function loop(now) {
 }
 ui.setStats({ fps: 60, count: objects.count, grav: G_EARTH, score: 0, best });
 ui.setSnap(false);
+// Restore progression: show saved completions + level in the HUD.
+ui.setProgress(progress.count(), challenges.defs().length, progress.level(), progress.rank());
+for (const id of progress.done) ui.setChallengeDone(id);
 requestAnimationFrame(loop);
 
 // Debug/test handle: deterministic spawns, welds and live state for the
 // automated Playwright test. Harmless in normal play.
 window.__chaos = {
-  objects, welds, sfx, ui, interact,
-  spawnAt,
+  objects, welds, sfx, ui, interact, challenges, progress, builds,
+  spawnAt, spawnPart, saveBuild, loadBuild,
   touchMode: () => document.body.classList.contains('touch'),
   setTouchMode: (on) => ui.setTouchMode(on),
   selectedSpawn: () => ui.selectedSpawn,
   weldByIds: (a, b) => welds.weld(objects.items.get(a), objects.items.get(b)),
   detonateById: (id) => { const it = objects.items.get(id); if (it) detonate(it); },
+  progressState: () => ({ done: [...progress.done], count: progress.count(), level: progress.level(), rank: progress.rank() }),
   state: () => ({
     score, best, combo, timeScale, shake, snapOn,
     welds: welds.count, objects: objects.count,

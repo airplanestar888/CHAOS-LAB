@@ -18,7 +18,9 @@
   #topbar .logo b { color: var(--acc); }
   #topbar .logo span { display: block; font-size: 10px; font-weight: 500; color: var(--dim); letter-spacing: .22em; }
   .stat { text-align: center; min-width: 64px; }
+  .stat.wide { min-width: 96px; }
   .stat .v { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .v.small { font-size: 12px; }
   .stat .k { font-size: 9px; letter-spacing: .12em; color: var(--dim); text-transform: uppercase; }
   #physState { font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; background: #123524; color: var(--ok); white-space: nowrap; }
   #physState.paused { background: #3a2a12; color: var(--acc2); }
@@ -44,6 +46,7 @@
   .row { margin-top: 12px; }
   .row label { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); margin-bottom: 4px; }
   .row label b { color: var(--txt); font-variant-numeric: tabular-nums; }
+  select { background: #22262d; border: 1px solid var(--line); border-radius: 7px; color: var(--txt); font-size: 11px; padding: 7px 6px; cursor: pointer; }
   input[type=range] { width: 100%; accent-color: var(--acc); }
   .gdir { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .gdir .tbtn { min-width: 0; padding: 6px 2px; font-size: 10px; }
@@ -97,6 +100,8 @@
   <div class="stat"><div class="v" id="stGrav">9.8</div><div class="k">Gravity m/s²</div></div>
   <div class="stat"><div class="v" id="stScore">0</div><div class="k">Chaos pts</div></div>
   <div class="stat"><div class="v" id="stBest">0</div><div class="k">Best</div></div>
+  <div class="stat"><div class="v" id="stDone">0/6</div><div class="k">Done</div></div>
+  <div class="stat wide"><div class="v small" id="stLevel">Lv 0 · Rookie</div><div class="k">Level</div></div>
   <div id="comboBadge" style="display:none; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 20px; background: #ff7a1a; color: #16100a; white-space: nowrap;">COMBO ×2</div>
   <div id="physState">RUNNING</div>
   <button class="tbtn" id="btnTouch">Touch: Off</button>
@@ -154,6 +159,18 @@
     </div>
   </div>
   <div class="row">
+    <label>Saved builds</label>
+    <div class="seg">
+      <select id="buildSlot" aria-label="Build slot">
+        <option value="1">Slot 1</option>
+        <option value="2">Slot 2</option>
+        <option value="3">Slot 3</option>
+      </select>
+      <button class="tbtn" id="btnSaveBuild">Save build</button>
+      <button class="tbtn" id="btnLoadBuild">Load build</button>
+    </div>
+  </div>
+  <div class="row">
     <h2>Lab challenges</h2>
     <div id="chalList"></div>
     <div id="chalStatus"></div>
@@ -170,6 +187,8 @@
   <button class="tbtn" id="tbRotate">Rotate</button>
   <button class="tbtn" id="tbSnap">Snap</button>
   <button class="tbtn" id="tbMute">Sound: On</button>
+  <button class="tbtn" id="tbSave">Save</button>
+  <button class="tbtn" id="tbLoad">Load</button>
   <button class="tbtn" id="tbEarth">Earth</button>
   <button class="tbtn" id="tbMoon">Moon</button>
   <button class="tbtn" id="tbZero">Zero-G</button>

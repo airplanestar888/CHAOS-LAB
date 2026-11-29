@@ -16,10 +16,25 @@ export class UI {
     this.buildGravity();
     this.buildChallenges();
     this.buildTouchBar();
+    this.buildSaveLoad();
     this.bindSim();
     this.bindKeys();
     this.setSelectedSpawn('crate');
     this.detectTouch();
+  }
+
+  // Saved-build slot (1–3); the select lives in the right panel.
+  buildSlot() {
+    const sel = this.$('buildSlot');
+    return sel ? parseInt(sel.value, 10) || 1 : 1;
+  }
+
+  buildSaveLoad() {
+    const on = (id, fn) => { const el = this.$(id); if (el) el.addEventListener('click', fn); };
+    on('btnSaveBuild', () => this.hooks.onSaveBuild(this.buildSlot()));
+    on('btnLoadBuild', () => this.hooks.onLoadBuild(this.buildSlot()));
+    on('tbSave', () => this.hooks.onSaveBuild(this.buildSlot()));
+    on('tbLoad', () => this.hooks.onLoadBuild(this.buildSlot()));
   }
 
   $(id) { return document.getElementById(id); }
@@ -110,16 +125,26 @@ export class UI {
 
   buildChallenges() {
     const list = this.$('chalList');
+    this.chalRows = {};
     for (const d of this.hooks.challengeDefs()) {
       const row = document.createElement('div');
       row.className = 'chal';
-      row.innerHTML = `<span><b>${d.name}</b><br><span style="color:#9aa3ad;font-size:10px">${d.desc}</span></span>`;
+      row.innerHTML = `<span><b>${d.name}</b><span class="chal-check" style="display:none; color:#39d98a; font-weight:800"> ✓</span><br><span style="color:#9aa3ad;font-size:10px">${d.desc}</span></span>`;
       const btn = document.createElement('button');
       btn.textContent = 'Start';
       btn.addEventListener('click', () => this.hooks.onChallenge(d.id));
       row.appendChild(btn);
       list.appendChild(row);
+      this.chalRows[d.id] = row;
     }
+  }
+
+  // Mark a challenge done in the list (green check next to its name).
+  setChallengeDone(id) {
+    const row = this.chalRows && this.chalRows[id];
+    if (!row) return;
+    const check = row.querySelector('.chal-check');
+    if (check) check.style.display = '';
   }
 
   // On-screen buttons for everything the keyboard did, so a phone needs no
@@ -176,6 +201,14 @@ export class UI {
     this.$('stGrav').textContent = grav.toFixed(1);
     this.$('stScore').textContent = score;
     if (best != null) this.$('stBest').textContent = best;
+  }
+
+  // Progression readout: "3/6 done" + "Lv 2 · Engineer".
+  setProgress(done, total, level, rank) {
+    const d = this.$('stDone');
+    if (d) d.textContent = `${done}/${total}`;
+    const l = this.$('stLevel');
+    if (l) l.textContent = `Lv ${level} · ${rank}`;
   }
 
   // Combo badge: visible only while the multiplier is above x1.
